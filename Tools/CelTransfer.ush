@@ -1,0 +1,49 @@
+// Ink, optical diffusion and print grain. Runs in display space, ahead of the HUD.
+float2 xy = Parameters.SvPosition.xy;
+float scale = clamp(GetSceneTextureViewSize(14).y / 810., .72, 3.4);
+float frame = floor(View.GameTime * 12.);
+float2 paper = xy / scale;
+float fibre = sin(paper.y*.072 + sin(paper.x*.008)*4.)*.08 + sin(paper.y*.25+paper.x*.17)*.06;
+float3 grainSeed = frac(float3(floor(paper*1.22),frame)*.1031);
+grainSeed += dot(grainSeed,grainSeed.yzx+33.33);
+float grain = frac((grainSeed.x+grainSeed.y)*grainSeed.z)-.5;
+float2 gate = float2(fibre + .055*sin(frame*2.37),.054*cos(frame*.75));
+float2 h = float2(1.,0.) * scale;
+float2 v = h.yx;
+float3 center = SceneTextureFetch(14,gate*scale).rgb;
+float3 l = SceneTextureFetch(14,gate*scale-h).rgb;
+float3 r = SceneTextureFetch(14,gate*scale+h).rgb;
+float3 t = SceneTextureFetch(14,gate*scale-v).rgb;
+float3 b = SceneTextureFetch(14,gate*scale+v).rgb;
+float3 soft = .38*center+.18*(l+r)+.13*(t+b);
+float3 left = SceneTextureFetch(14,-2.15*h).rgb;
+float3 right = SceneTextureFetch(14,2.15*h).rgb;
+float3 bloom = (left+right + SceneTextureFetch(14,-2.*v).rgb + SceneTextureFetch(14,2.*v).rgb) * .25;
+float3 col = lerp(soft,bloom,.17);
+col.r = lerp(col.r,left.r,.104);
+col.b = lerp(col.b,right.b,.087);
+
+// Draw dark contours across depth breaks. A highlight on the lens bleeds over the ink.
+float d = max(DepthInk.r,1.);
+float2 nib = h*(1.05+.095*sin(paper.y*.23+paper.x*.12));
+float4 z = float4(SceneTextureFetch(1,nib).r,SceneTextureFetch(1,-nib).r,
+                  SceneTextureFetch(1,nib.yx).r,SceneTextureFetch(1,-nib.yx).r);
+float4 jump = abs(z-d)/d;
+float silhouette = smoothstep(.027,.19,max(max(jump.x,jump.y),max(jump.z,jump.w)));
+float3 y709 = float3(.2126,.7152,.0722);
+float value = dot(col,y709);
+float4 diagonals = abs(float4(SceneTextureFetch(1,nib*.82+nib.yx*.82).r,
+    SceneTextureFetch(1,nib*.82-nib.yx*.82).r,SceneTextureFetch(1,-nib*.82+nib.yx*.82).r,
+    SceneTextureFetch(1,-nib*.82-nib.yx*.82).r)-d)/d;
+float neighbours = dot(smoothstep(.035,.125,diagonals),float4(.25,.25,.25,.25));
+float contour = (.56*silhouette+neighbours*.82)*(1.-.56*smoothstep(4200.,23000.,min(d,min(min(z.x,z.y),min(z.z,z.w)))));
+float ink = contour * (1.-smoothstep(.17,.56,max(col.r,value))) * .79;
+float band = abs(dot(center - soft,y709));
+ink += .24*smoothstep(.027,.14,band)*(1.-smoothstep(.09,.29,value));
+float3 base = max(col - float3(.020,.023,.009), .0);
+base = pow(base,float3(1.048,1.035,1.074))*float3(1.055,1.078,1.082);
+base += float3(.026,.012,.026);
+base = lerp(base,float3(.033,.022,.054),saturate(ink));
+base += float3(.056,.026,.019) * max(bloom.r-.30,0.);
+base += grain*(.014+.023*saturate(value*2.)) + fibre*.009;
+return saturate(base);
